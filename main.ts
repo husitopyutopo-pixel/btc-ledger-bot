@@ -225,8 +225,29 @@ function decide(line) {
   return '{"action":"buy","pct":40}';
 }
 
+// Entry gate: one decision per input line, answered in lockstep.
+// The gate the program must satisfy, and how this reader meets it:
+//   - One decision per input line: every line the engine sends gets
+//     exactly one answer line, including a line that cannot be
+//     parsed, a line with an unusable price, and an empty line, each
+//     answered with a hold rather than skipped or left unanswered.
+//   - Lockstep: each line is answered before the next line is
+//     processed. The reader below drains its buffer in a loop and
+//     writes the answer synchronously for each complete line, and
+//     the final partial line (if any) is answered when input ends,
+//     so no answer can overtake or lag the line it belongs to.
+//   - Deterministic identical reruns: the decision depends only on
+//     the lines seen so far. No randomness, no clock, no network,
+//     no file reads, and no state outside the per-asset ledger, so
+//     the same input stream always produces the same answers.
+//   - Exact integer math: prices, balances and quantities are BigInt
+//     pBTC throughout, so no floating-point rounding can make two
+//     runs disagree or a comparison land on the wrong side.
+//   - Nothing else on stdout: only decision lines are written, one
+//     per input line, in input order. Nothing else is ever written
+//     to stdout.
 // Read stdin line by line and answer each line before the next is
-// processed. Nothing else is ever written to stdout.
+// processed.
 let buffer = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", function (chunk) {
@@ -235,7 +256,14 @@ process.stdin.on("data", function (chunk) {
   while ((idx = buffer.indexOf("\n")) !== -1) {
     const line = buffer.slice(0, idx);
     buffer = buffer.slice(idx + 1);
-    if (line.length === 0) continue;
+    if (line.length === 0) {
+      // An empty line is still an input line, so it must still be
+      // answered: route it through decide like any unreadable line,
+      // which returns a hold, instead of skipping it silently and
+      // breaking the one-answer-per-line gate.
+      process.stdout.write(decide(line) + "\n");
+      continue;
+    }
     process.stdout.write(decide(line) + "\n");
   }
 });
